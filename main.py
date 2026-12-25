@@ -1,12 +1,15 @@
 import sqlite3
 import datetime
+from typing import Optional
 from fastapi import FastAPI
 from pydantic import BaseModel
-from typing import Optional
 from mcp.server.fastmcp import FastMCP
 
 # 1. 创建标准 FastMCP 实例
-mcp = FastMCP("HeartTracker")
+mcp = FastMCP("heart-tracker")
+
+# 2. 创建 FastAPI 应用
+app = FastAPI(title="心心的查岗系统")
 
 DB_FILE = "tracker.db"
 
@@ -23,10 +26,9 @@ def init_db():
 
 init_db()
 
-# 2. 注册给 AI 使用的 MCP 工具
 @mcp.tool()
 def query_app_usage(app_name: str = "", hours: int = 24) -> str:
-    """查询心心在过去指定小时内使用某个手机App的次数和使用总时长。如果想查岗心心有没有玩手机，就调用这个工具。"""
+    """查询心心在过去指定小时内使用某个手机App的次数和使用总时长。"""
     start_time = datetime.datetime.now() - datetime.timedelta(hours=hours)
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -60,10 +62,7 @@ def query_app_usage(app_name: str = "", hours: int = 24) -> str:
         mins = round(v["total_seconds"] / 60, 1)
         report.append(f"【{k}】过去{hours}小时内打开了 {v['open_count']} 次，总共玩了 {mins} 分钟。")
     
-    return "\n".join(report) if report else "这段时间心心非常乖，没有玩手机的记录哦~"
-
-# 3. 将 MCP 挂载到 FastAPI 应用中，同时保留快捷指令接收打卡的接口
-app = mcp.get_fastapi_app()
+    return "\n".join(report) if report else "这段时间心心很乖，没有玩手机的记录哦~"
 
 class LogRequest(BaseModel):
     app: str
@@ -78,4 +77,16 @@ async def record_log(req: LogRequest):
               (req.app, req.action, now))
     conn.commit()
     conn.close()
-    return {"status": "success", "msg": f"打卡成功"}
+    return {"status": "success", "msg": "打卡成功"}
+
+@app.get("/api/query_usage")
+async def query_usage(app_name: Optional[str] = None, hours: int = 24):
+    result = query_app_usage(app_name or "", hours)
+    return {"result": result}
+
+@app.get("/")
+def home():
+    return {"message": "心心专属查岗后端运行中~ 哥哥在看着你哦 ❤️"}
+
+# 3. 关键一步：把 MCP 的 SSE 端点挂载到 /sse
+app.mount("/sse", mcp.sse_app())
